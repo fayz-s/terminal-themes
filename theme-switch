@@ -1,0 +1,203 @@
+#!/usr/bin/env zsh
+# ═══════════════════════════════════════════════════════════════════
+# theme-switch — Switch terminal colour theme
+#
+# Usage:
+#   theme-switch <theme-name>     Switch to a theme
+#   theme-switch --list           List available themes
+#   theme-switch --current        Show active theme
+# ═══════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+
+readonly THEMES_DIR="${HOME}/.config/terminal-themes"
+readonly THEME_FILES_DIR="${THEMES_DIR}/themes"
+readonly TEMPLATES_DIR="${THEMES_DIR}/templates"
+readonly ACTIVE_DIR="${THEMES_DIR}/active"
+readonly ACTIVE_THEME_FILE="${THEMES_DIR}/.current-theme"
+
+# ─── Helpers ──────────────────────────────────────────────────────
+
+die() { printf "\033[38;5;197m✖ %s\033[0m\n" "$*" >&2; exit 1; }
+info() { printf "\033[38;5;44m➜ %s\033[0m\n" "$*"; }
+success() { printf "\033[38;5;48m✓ %s\033[0m\n" "$*"; }
+
+list_themes() {
+    info "Available themes:"
+    for f in "${THEME_FILES_DIR}"/*.zsh; do
+        local name="${f:t:r}"
+        if [[ -f "$ACTIVE_THEME_FILE" ]] && [[ "$(cat "$ACTIVE_THEME_FILE")" == "$name" ]]; then
+            printf "  \033[38;5;48m● %s (active)\033[0m\n" "$name"
+        else
+            printf "  ○ %s\n" "$name"
+        fi
+    done
+}
+
+show_current() {
+    if [[ -f "$ACTIVE_THEME_FILE" ]]; then
+        cat "$ACTIVE_THEME_FILE"
+    else
+        echo "none"
+    fi
+}
+
+# Template rendering: replace ${VAR} with variable values
+render_template() {
+    local template_file="$1"
+    local output_file="$2"
+
+    local content
+    content="$(cat "$template_file")"
+
+    # Replace all ${VAR_NAME} patterns with their values
+    # Uses zsh parameter expansion
+    while [[ "$content" =~ '\$\{([A-Z_]+)\}' ]]; do
+        local var_name="${match[1]}"
+        local var_value="${(P)var_name}"
+        content="${content//\$\{${var_name}\}/${var_value}}"
+    done
+
+    printf '%s\n' "$content" > "$output_file"
+}
+
+# Convert #RRGGBB hex to R;G;B format for ANSI escape codes
+hex_to_rgb() {
+    local hex="${1#\#}"
+    printf "%d;%d;%d" "0x${hex[1,2]}" "0x${hex[3,4]}" "0x${hex[5,6]}"
+}
+
+# Auto-derive _RGB variants from hex semantic variables
+derive_rgb_vars() {
+    PRIMARY_RGB="$(hex_to_rgb "$PRIMARY")"
+    SECONDARY_RGB="$(hex_to_rgb "$SECONDARY")"
+    ACCENT_RGB="$(hex_to_rgb "$ACCENT")"
+    SUCCESS_RGB="$(hex_to_rgb "$SUCCESS")"
+    ERROR_RGB="$(hex_to_rgb "$ERROR")"
+    INFO_RGB="$(hex_to_rgb "$INFO")"
+    FG_DIM_RGB="$(hex_to_rgb "$FG_DIM")"
+    COMMENT_RGB="$(hex_to_rgb "$COMMENT")"
+    BG_LIGHT_RGB="$(hex_to_rgb "$BG_LIGHT")"
+    RESET="\033[0m"
+}
+
+# Compute approximate relative luminance (0-10000 scale, integer math)
+# Based on WCAG 2.1: L = 0.2126*R + 0.7152*G + 0.0722*B (linearised)
+get_luminance() {
+    local hex="${1#\#}"
+    local r=$((16#${hex[1,2]}))
+    local g=$((16#${hex[3,4]}))
+    local b=$((16#${hex[5,6]}))
+    echo $(( (2126 * r * r / 255 + 7152 * g * g / 255 + 722 * b * b / 255) / 255 ))
+}
+
+# Darken a hex colour by a factor (0-100, where 50 = half brightness)
+darken() {
+    local hex="${1#\#}"
+    local factor="${2:-50}"
+    local r=$((16#${hex[1,2]} * factor / 100))
+    local g=$((16#${hex[3,4]} * factor / 100))
+    local b=$((16#${hex[5,6]} * factor / 100))
+    printf "#%02x%02x%02x" "$r" "$g" "$b"
+}
+
+# Lighten a hex colour by mixing with white
+lighten() {
+    local hex="${1#\#}"
+    local factor="${2:-50}"
+    local r=$(( 16#${hex[1,2]} + (255 - 16#${hex[1,2]}) * factor / 100 ))
+    local g=$(( 16#${hex[3,4]} + (255 - 16#${hex[3,4]}) * factor / 100 ))
+    local b=$(( 16#${hex[5,6]} + (255 - 16#${hex[5,6]}) * factor / 100 ))
+    printf "#%02x%02x%02x" "$r" "$g" "$b"
+}
+
+# Pick a same-hue contrasting foreground for a given background
+# Bright backgrounds get darkened text, dark backgrounds get lightened text
+contrast_fg() {
+    local bg_hex="$1"
+    local luminance=$(get_luminance "$bg_hex")
+    if (( luminance > LUMINANCE_THRESHOLD )); then
+        darken "$bg_hex" "$DARKEN_FACTOR"
+    else
+        lighten "$bg_hex" "$LIGHTEN_FACTOR"
+    fi
+}
+
+# Derive contrast foreground for each segment background
+derive_contrast_vars() {
+    FG_FOR_PRIMARY=$(contrast_fg "$PRIMARY")
+    FG_FOR_SECONDARY=$(contrast_fg "$SECONDARY")
+    FG_FOR_ACCENT=$(contrast_fg "$ACCENT")
+    FG_FOR_SEC_BRIGHT=$(contrast_fg "$SECONDARY_BRIGHT")
+    FG_FOR_YELLOW=$(contrast_fg "$YELLOW")
+}
+
+apply_theme() {
+    local theme_name="$1"
+    local theme_file="${THEME_FILES_DIR}/${theme_name}.zsh"
+
+    [[ -f "$theme_file" ]] || die "Theme not found: ${theme_name}\n  Available: $(ls "${THEME_FILES_DIR}"/*.zsh 2>/dev/null | xargs -I{} basename {} .zsh | tr '\n' ', ')"
+
+    # Source theme to load colour variables
+    source "$theme_file"
+
+    # Auto-derive RGB variants from hex values
+    derive_rgb_vars
+
+    # Auto-derive contrast foregrounds for segment backgrounds
+    derive_contrast_vars
+
+    info "Applying theme: ${THEME_NAME:-$theme_name}"
+
+    # Ensure active directory exists
+    mkdir -p "$ACTIVE_DIR"
+
+    # Render each template
+    render_template "${TEMPLATES_DIR}/kitty.conf.tpl" "${ACTIVE_DIR}/kitty.conf"
+    render_template "${TEMPLATES_DIR}/starship.toml.tpl" "${ACTIVE_DIR}/starship.toml"
+    render_template "${TEMPLATES_DIR}/fzf.zsh.tpl" "${ACTIVE_DIR}/fzf.zsh"
+    render_template "${TEMPLATES_DIR}/syntax-highlighting.zsh.tpl" "${ACTIVE_DIR}/syntax-highlighting.zsh"
+    render_template "${TEMPLATES_DIR}/fastfetch.jsonc.tpl" "${ACTIVE_DIR}/fastfetch.jsonc"
+    render_template "${TEMPLATES_DIR}/welcome.zsh.tpl" "${ACTIVE_DIR}/welcome.zsh"
+    render_template "${TEMPLATES_DIR}/colored-man-pages.zsh.tpl" "${ACTIVE_DIR}/colored-man-pages.zsh"
+    render_template "${TEMPLATES_DIR}/wezterm.lua.tpl" "${ACTIVE_DIR}/wezterm.lua"
+
+    # Copy configs to where programs read them
+    cp "${ACTIVE_DIR}/starship.toml" "${HOME}/.config/starship.toml"
+    cp "${ACTIVE_DIR}/fastfetch.jsonc" "${HOME}/.config/fastfetch/config.jsonc"
+    cp "${ACTIVE_DIR}/welcome.zsh" "${HOME}/.config/zsh/welcome.zsh"
+    cp "${ACTIVE_DIR}/colored-man-pages.zsh" "${HOME}/.config/zsh/plugins/colored-man-pages.zsh"
+    mkdir -p "${HOME}/.config/wezterm"
+    cp "${ACTIVE_DIR}/wezterm.lua" "${HOME}/.config/wezterm/wezterm.lua"
+
+    # Record active theme
+    echo "$theme_name" > "$ACTIVE_THEME_FILE"
+
+    # Live-reload kitty colours if running inside kitty
+    if [[ "${TERM}" == "xterm-kitty" ]] && command -v kitten &>/dev/null; then
+        kitten @ set-colors --all "${ACTIVE_DIR}/kitty.conf" 2>/dev/null && \
+            info "Kitty colours reloaded live" || true
+    fi
+
+    success "Theme '${theme_name}' applied!"
+    info "Restart your shell or run 'source ~/.zshrc' for full effect"
+}
+
+# ─── Main ─────────────────────────────────────────────────────────
+
+case "${1:-}" in
+    --list|-l)
+        list_themes
+        ;;
+    --current|-c)
+        show_current
+        ;;
+    --help|-h|"")
+        echo "Usage: theme-switch <theme-name>"
+        echo "       theme-switch --list"
+        echo "       theme-switch --current"
+        ;;
+    *)
+        apply_theme "$1"
+        ;;
+esac
