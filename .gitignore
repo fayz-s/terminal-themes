@@ -1,0 +1,7 @@
+# Files generated when applying themes
+active/
+.current-theme
+
+# Files exclusively for local dev
+*sandbox*
+backups/
