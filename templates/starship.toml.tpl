@@ -115,7 +115,7 @@ description = "Terminator after git"
 [python]
 disabled = false
 symbol = " "
-format = '[$symbol](bold fg:${YELLOW})[ $virtualenv ](fg:${YELLOW})'
+format = '[$symbol $virtualenv ](fg:${YELLOW})'
 detect_extensions = []
 detect_files = []
 detect_folders = []
@@ -124,32 +124,36 @@ pyenv_version_name = false
 # ─── Floating modules (no powerline arrows, just styled text) ─────
 
 [nodejs]
-symbol = " "
-format = "[$symbol($version)](${SUCCESS_BRIGHT}) "
+symbol = ""
+format = "[$symbol ($version)](${SUCCESS_BRIGHT}) "
 
 [java]
-symbol = " "
-format = "[$symbol($version)](${ERROR_BRIGHT}) "
+symbol = ""
+format = "[$symbol ($version)](${ERROR_BRIGHT}) "
 
 [docker_context]
-symbol = "🐳 "
-format = "[$symbol$context](${INFO_BRIGHT}) "
+symbol = "🐳"
+format = "[$symbol $context](${INFO_BRIGHT}) "
 
 [kubernetes]
 disabled = false
-symbol = "⎈ "
-format = "[$symbol$context(/$namespace)](${PRIMARY_BRIGHT}) "
+symbol = "⎈"
+format = "[$symbol  $context(/$namespace)](${BLUE}) "
+
+[[kubernetes.contexts]]
+context_pattern = ".+/(?P<suffix>.+)"
+context_alias = "$suffix"
 
 [cmd_duration]
 min_time = 2_000
-format = "[ 󱍧 $duration](${FG_DIM}) "
+format = "[ 󱍧  $duration](${FG_DIM}) "
 
 # ─── Disabled / hidden modules ────────────────────────────────────
 
 [aws]
 disabled = true
-symbol = "☁️ "
-format = "[$symbol($profile )(\\($region\\) )](${ACCENT})"
+symbol = "☁️"
+format = "[$symbol ($profile )(\\($region\\) )](${ACCENT})"
 
 [package]
 disabled = true
